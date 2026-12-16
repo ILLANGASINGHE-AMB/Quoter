@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import MessageComposer from './components/MessageComposer';
 import MessageFeed from './components/MessageFeed';
 import AboutModal from './components/AboutModal';
@@ -11,7 +11,7 @@ import EmptyState from './components/EmptyState';
 import VoiceChatModal from './components/VoiceChatModal';
 import { onVoiceWaiting } from './voiceStatus';
 import { User, ExternalLink, Bell, BellRing, Phone } from 'lucide-react';
-import { supabase } from './supabaseClient';
+import { supabase, createFreshChannel, safeRemoveChannel } from './supabaseClient';
 import logo from './assets/logo.png';
 import {
   getNotificationPermission,
@@ -33,7 +33,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('සියල්ල');
   const [notifPermission, setNotifPermission] = useState('default');
   const [isCallWaiting, setIsCallWaiting] = useState(false);
-  const callWaitingTimeoutRef = useRef(null);
 
   useEffect(() => {
     setNotifPermission(getNotificationPermission());
@@ -79,11 +78,21 @@ export default function App() {
 
   // Fetch messages on mount and subscribe to realtime events
   useEffect(() => {
+    let cancelled = false;
+    let feedChannel = null;
+    let presenceChannel = null;
+
     fetchMessages();
 
-    const channel = supabase
-      .channel('messages-feed-global')
-      .on(
+    (async () => {
+      const ch = await createFreshChannel('messages-feed-global');
+      if (cancelled) {
+        await safeRemoveChannel(ch);
+        return;
+      }
+      feedChannel = ch;
+
+      ch.on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'messages' },
         (payload) => {
@@ -98,70 +107,72 @@ export default function App() {
           );
         }
       )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'messages' },
-        (payload) => {
-          setMessages((prev) =>
-            prev.map((m) => (m.id === payload.new.id ? { ...m, ...payload.new } : m))
-          );
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'likes' },
-        () => {
-          showWebNotification(
-            'නිර්නාම - නව ලයික් එකක්!',
-            'පණිවිඩයකට නව ලයික් එකක් ලැබුණි. (New like added)'
-          );
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'replies' },
-        () => {
-          showWebNotification(
-            'නිර්නාම - නව පිළිතුරක්!',
-            'පණිවිඩයකට පිළිතුරක් එක් කරන ලදී. (New reply added)'
-          );
-        }
-      )
-      .subscribe();
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'messages' },
+          (payload) => {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === payload.new.id ? { ...m, ...payload.new } : m))
+            );
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'likes' },
+          () => {
+            showWebNotification(
+              'නිර්නාම - නව ලයික් එකක්!',
+              'පණිවිඩයකට නව ලයික් එකක් ලැබුණි. (New like added)'
+            );
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'replies' },
+          () => {
+            showWebNotification(
+              'නිර්නාම - නව පිළිතුරක්!',
+              'පණිවිඩයකට පිළිතුරක් එක් කරන ලදී. (New reply added)'
+            );
+          }
+        )
+        .subscribe();
 
-    // Setup Global Presence for Online Users Count
-    const clientId = Math.random().toString(36).substring(2, 15);
-    const presenceChannel = supabase.channel('global-presence', {
-      config: {
-        presence: { key: clientId }
-      }
-    });
-
-    presenceChannel
-      .on('presence', { event: 'sync' }, () => {
-        const state = presenceChannel.presenceState();
-        setOnlineUsersCount(Object.keys(state).length);
-      })
-      .subscribe(async (status) => {
-        if (status === 'SUBSCRIBED') {
-          await presenceChannel.track({ online_at: new Date().toISOString() });
-        }
+      // Setup Global Presence for Online Users Count
+      const clientId = Math.random().toString(36).substring(2, 15);
+      const pCh = await createFreshChannel('global-presence', {
+        config: {
+          presence: { key: clientId },
+        },
       });
+      if (cancelled) {
+        await safeRemoveChannel(pCh);
+        return;
+      }
+      presenceChannel = pCh;
+
+      pCh
+        .on('presence', { event: 'sync' }, () => {
+          const state = pCh.presenceState();
+          setOnlineUsersCount(Math.max(1, Object.keys(state).length));
+        })
+        .subscribe(async (status) => {
+          if (status === 'SUBSCRIBED' && !cancelled) {
+            await pCh.track({ online_at: new Date().toISOString() });
+          }
+        });
+    })();
 
     // Setup Voice Call Status Listener
-    const offVoiceWaiting = onVoiceWaiting(() => {
-      setIsCallWaiting(true);
-      if (callWaitingTimeoutRef.current) clearTimeout(callWaitingTimeoutRef.current);
-      callWaitingTimeoutRef.current = setTimeout(() => {
-        setIsCallWaiting(false);
-      }, 4000);
+    const offVoiceWaiting = onVoiceWaiting((waiting) => {
+      setIsCallWaiting(Boolean(waiting));
     });
 
     return () => {
-      supabase.removeChannel(channel);
-      supabase.removeChannel(presenceChannel);
+      cancelled = true;
+      safeRemoveChannel(feedChannel);
+      safeRemoveChannel(presenceChannel);
       offVoiceWaiting();
-      if (callWaitingTimeoutRef.current) clearTimeout(callWaitingTimeoutRef.current);
     };
   }, []);
 
@@ -356,7 +367,11 @@ export default function App() {
     <AboutModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />
 
     {/* Voice Chat Modal */}
-    <VoiceChatModal isOpen={isVoiceChatOpen} onClose={() => setIsVoiceChatOpen(false)} />
+    <VoiceChatModal
+      isOpen={isVoiceChatOpen}
+      onClose={() => setIsVoiceChatOpen(false)}
+      isCallWaiting={isCallWaiting}
+    />
     </>
   );
 }
