@@ -14,6 +14,7 @@ import {
   createFreshChannel,
   isSupabaseConfigured,
   safeRemoveChannel,
+  waitForRealtimeConnection,
 } from '../supabaseClient';
 import { sendVoiceWaitingPing, setVoiceWaitingState } from '../voiceStatus';
 import { startRealtimeAudioRelay } from '../utils/voiceRelay';
@@ -613,6 +614,20 @@ export default function VoiceChatModal({ isOpen, onClose, isCallWaiting = false 
       phaseRef.current = 'connecting_lobby';
       setStatus('connecting_lobby');
 
+      // Make sure the websocket itself is open before joining; gives a precise error if blocked
+      const socketState = await waitForRealtimeConnection(12000);
+      if (sessionTokenRef.current !== myToken) return;
+      if (socketState !== 'open') {
+        console.error('[Voice] Realtime websocket not open, state:', socketState);
+        phaseRef.current = 'error';
+        setErrorMessage(
+          `Realtime websocket (wss://*.supabase.co) එක විවෘත කළ නොහැකි විය [${socketState}]. VPN / Brave Shields / Ad-blocker / network firewall අක්‍රිය කර නැවත උත්සාහ කරන්න. (Realtime websocket blocked.)`
+        );
+        setStatus('error');
+        cleanupResources({ notifyPartner: false, stopMic: true });
+        return;
+      }
+
       const channel = await createFreshChannel('voice-matchmaking', {
         config: {
           presence: { key: myPeerId },
@@ -770,7 +785,7 @@ export default function VoiceChatModal({ isOpen, onClose, isCallWaiting = false 
           setStatus('error');
           cleanupResources({ notifyPartner: false, stopMic: true });
         }
-      }, 10000);
+      }, 20000);
 
       channel
         .on('presence', { event: 'sync' }, () => scanPresenceForMatch())

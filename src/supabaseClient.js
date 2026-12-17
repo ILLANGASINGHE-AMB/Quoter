@@ -46,6 +46,25 @@ export async function safeRemoveChannel(channel) {
 }
 
 /**
+ * Makes sure the Realtime websocket is open. Returns the final connection state
+ * ('open' on success) so callers can show a precise error when wss:// is blocked.
+ */
+export async function waitForRealtimeConnection(timeoutMs = 10000) {
+  if (supabase.realtime.isConnected()) return 'open'
+  try {
+    supabase.realtime.connect()
+  } catch (err) {
+    console.warn('[Realtime] connect() threw:', err)
+  }
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    if (supabase.realtime.isConnected()) return 'open'
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  }
+  return supabase.realtime.connectionState()
+}
+
+/**
  * Ensures any stale/leaving/errored channel with the same topic is fully removed
  * before creating a fresh RealtimeChannel instance (prevents silent subscribe() no-ops).
  */
