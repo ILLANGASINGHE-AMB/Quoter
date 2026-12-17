@@ -16,20 +16,26 @@ if (!isSupabaseConfigured) {
   )
 }
 
-export const supabase = createClient(
-  supabaseUrl || 'https://placeholder-url.supabase.co',
-  supabaseAnonKey || 'placeholder-anon-key'
-)
+const resolvedUrl = supabaseUrl || 'https://placeholder-url.supabase.co'
+const resolvedKey = supabaseAnonKey || 'placeholder-anon-key'
 
-/**
- * Safely unsubscribes and force-removes a channel from supabase.getChannels()
- * even if the server leave acknowledgement times out or errors.
- */
-export async function safeRemoveChannel(channel) {
+export const supabase = createClient(resolvedUrl, resolvedKey)
+
+// Dedicated client for voice matchmaking/signaling/relay so voice Realtime channels
+// use their own WebSocket connection and are never throttled by feed subscriptions.
+export const voiceSupabase = createClient(resolvedUrl, resolvedKey, {
+  auth: {
+    persistSession: false,
+    autoRefreshToken: false,
+    detectSessionInUrl: false,
+  },
+})
+
+async function removeChannelFromClient(client, channel) {
   if (!channel) return
   try {
     await Promise.race([
-      supabase.removeChannel(channel),
+      client.removeChannel(channel),
       new Promise((resolve) => setTimeout(resolve, 400)),
     ])
   } catch {
@@ -40,39 +46,47 @@ export async function safeRemoveChannel(channel) {
   } catch {
     // Ignore teardown errors
   }
-  if (supabase.getChannels().includes(channel)) {
-    supabase.realtime._remove(channel)
+  if (client.getChannels().includes(channel)) {
+    client.realtime._remove(channel)
   }
 }
 
-/**
- * Makes sure the Realtime websocket is open. Returns the final connection state
- * ('open' on success) so callers can show a precise error when wss:// is blocked.
- */
-export async function waitForRealtimeConnection(timeoutMs = 10000) {
-  if (supabase.realtime.isConnected()) return 'open'
+async function freshChannelOnClient(client, topic, options) {
+  const fullTopic = `realtime:${topic}`
+  const existing = client.getChannels().filter((c) => c.topic === fullTopic)
+  for (const ch of existing) {
+    await removeChannelFromClient(client, ch)
+  }
+  return client.channel(topic, options)
+}
+
+export async function safeRemoveChannel(channel) {
+  return removeChannelFromClient(supabase, channel)
+}
+
+export async function createFreshChannel(topic, options) {
+  return freshChannelOnClient(supabase, topic, options)
+}
+
+export async function safeRemoveVoiceChannel(channel) {
+  return removeChannelFromClient(voiceSupabase, channel)
+}
+
+export async function createFreshVoiceChannel(topic, options) {
+  return freshChannelOnClient(voiceSupabase, topic, options)
+}
+
+export async function waitForRealtimeConnection(timeoutMs = 10000, client = voiceSupabase) {
+  if (client.realtime.isConnected()) return 'open'
   try {
-    supabase.realtime.connect()
+    client.realtime.connect()
   } catch (err) {
     console.warn('[Realtime] connect() threw:', err)
   }
   const started = Date.now()
   while (Date.now() - started < timeoutMs) {
-    if (supabase.realtime.isConnected()) return 'open'
+    if (client.realtime.isConnected()) return 'open'
     await new Promise((resolve) => setTimeout(resolve, 150))
   }
-  return supabase.realtime.connectionState()
-}
-
-/**
- * Ensures any stale/leaving/errored channel with the same topic is fully removed
- * before creating a fresh RealtimeChannel instance (prevents silent subscribe() no-ops).
- */
-export async function createFreshChannel(topic, options) {
-  const fullTopic = `realtime:${topic}`
-  const existing = supabase.getChannels().filter((c) => c.topic === fullTopic)
-  for (const ch of existing) {
-    await safeRemoveChannel(ch)
-  }
-  return supabase.channel(topic, options)
+  return client.realtime.connectionState()
 }

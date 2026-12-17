@@ -11,10 +11,10 @@ import {
   SkipForward,
 } from 'lucide-react';
 import {
-  supabase,
-  createFreshChannel,
+  voiceSupabase,
+  createFreshVoiceChannel,
   isSupabaseConfigured,
-  safeRemoveChannel,
+  safeRemoveVoiceChannel,
   waitForRealtimeConnection,
 } from '../supabaseClient';
 import { sendVoiceWaitingPing, setVoiceWaitingState } from '../voiceStatus';
@@ -200,7 +200,7 @@ export default function VoiceChatModal({ isOpen, onClose, isCallWaiting = false 
       }
 
       if (ch) {
-        await safeRemoveChannel(ch);
+        await safeRemoveVoiceChannel(ch);
       }
     },
     [clearTimers, closePeerConnection, stopRelay]
@@ -629,7 +629,7 @@ export default function VoiceChatModal({ isOpen, onClose, isCallWaiting = false 
         return;
       }
 
-      const channel = await createFreshChannel('voice-matchmaking', {
+      const channel = await createFreshVoiceChannel('voice-matchmaking', {
         config: {
           presence: { key: myPeerId },
           broadcast: { self: false },
@@ -637,7 +637,7 @@ export default function VoiceChatModal({ isOpen, onClose, isCallWaiting = false 
       });
 
       if (sessionTokenRef.current !== myToken) {
-        await safeRemoveChannel(channel);
+        await safeRemoveVoiceChannel(channel);
         return;
       }
       channelRef.current = channel;
@@ -1018,9 +1018,9 @@ export default function VoiceChatModal({ isOpen, onClose, isCallWaiting = false 
               '[Voice] Join problem:',
               subStatus,
               'socket:',
-              supabase.realtime.connectionState(),
+              voiceSupabase.realtime.connectionState(),
               'channels:',
-              supabase.getChannels().map((c) => `${c.topic}=${c.state}`)
+              voiceSupabase.getChannels().map((c) => `${c.topic}=${c.state}`)
             );
             // Phoenix automatically re-joins with backoff. While we are still joining the lobby,
             // treat this as transient and let the lobby timer decide when to give up.

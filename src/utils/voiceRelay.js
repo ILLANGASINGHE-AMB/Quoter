@@ -1,4 +1,4 @@
-import { createFreshChannel, safeRemoveChannel } from '../supabaseClient';
+import { createFreshVoiceChannel, safeRemoveVoiceChannel } from '../supabaseClient';
 
 const TARGET_SAMPLE_RATE = 12000;
 const CHUNK_SAMPLES = 1536; // ~128ms per packet (~7.8 packets/sec)
@@ -104,7 +104,7 @@ export async function startRealtimeAudioRelay({
     if (relayChannel) {
       const ch = relayChannel;
       relayChannel = null;
-      await safeRemoveChannel(ch);
+      await safeRemoveVoiceChannel(ch);
     }
   };
 
@@ -120,7 +120,7 @@ export async function startRealtimeAudioRelay({
     }
 
     const topic = `voice-relay-${callId}`;
-    relayChannel = await createFreshChannel(topic, {
+    relayChannel = await createFreshVoiceChannel(topic, {
       config: {
         broadcast: { self: false, ack: false },
       },

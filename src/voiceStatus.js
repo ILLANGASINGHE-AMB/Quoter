@@ -1,4 +1,8 @@
-import { createFreshChannel, isSupabaseConfigured, safeRemoveChannel } from './supabaseClient';
+import {
+  createFreshVoiceChannel,
+  isSupabaseConfigured,
+  safeRemoveVoiceChannel,
+} from './supabaseClient';
 
 // Unique per-tab identifier so a tab's own waiting state does not light up its own "JOIN CALL" badge.
 const tabClientId =
@@ -55,12 +59,12 @@ export async function ensureVoiceStatusChannel() {
   connectingPromise = (async () => {
     try {
       if (channel) {
-        await safeRemoveChannel(channel);
+        await safeRemoveVoiceChannel(channel);
         channel = null;
         channelReady = false;
       }
 
-      const ch = await createFreshChannel('voice-status', {
+      const ch = await createFreshVoiceChannel('voice-status', {
         config: {
           presence: { key: tabClientId },
           broadcast: { self: false },

@@ -62,7 +62,7 @@ export default function App() {
     try {
       const { data, error: dbError } = await supabase
         .from('messages')
-        .select('*, replies(id)')
+        .select('*, replies(id), likes(id, ip_address)')
         .order('created_at', { ascending: false });
 
       if (dbError) throw dbError;
@@ -98,7 +98,7 @@ export default function App() {
         (payload) => {
           setMessages((prev) => {
             if (prev.some((m) => m.id === payload.new.id)) return prev;
-            const newMsg = { ...payload.new, replies: [] };
+            const newMsg = { ...payload.new, replies: [], likes: [] };
             return [newMsg, ...prev];
           });
           showWebNotification(
@@ -119,7 +119,23 @@ export default function App() {
         .on(
           'postgres_changes',
           { event: 'INSERT', schema: 'public', table: 'likes' },
-          () => {
+          (payload) => {
+            const newLike = payload.new;
+            if (newLike && newLike.message_id) {
+              setMessages((prev) =>
+                prev.map((m) => {
+                  if (m.id !== newLike.message_id) return m;
+                  const curLikes = Array.isArray(m.likes) ? m.likes : [];
+                  if (curLikes.some((l) => l.id === newLike.id || l.ip_address === newLike.ip_address)) {
+                    return m;
+                  }
+                  return {
+                    ...m,
+                    likes: [...curLikes, { id: newLike.id, ip_address: newLike.ip_address }],
+                  };
+                })
+              );
+            }
             showWebNotification(
               'නිර්නාම - නව ලයික් එකක්!',
               'පණිවිඩයකට නව ලයික් එකක් ලැබුණි. (New like added)'
@@ -128,8 +144,40 @@ export default function App() {
         )
         .on(
           'postgres_changes',
+          { event: 'DELETE', schema: 'public', table: 'likes' },
+          (payload) => {
+            const deletedId = payload.old?.id;
+            if (!deletedId) return;
+            setMessages((prev) =>
+              prev.map((m) => {
+                const curLikes = Array.isArray(m.likes) ? m.likes : [];
+                if (!curLikes.some((l) => l.id === deletedId)) return m;
+                return {
+                  ...m,
+                  likes: curLikes.filter((l) => l.id !== deletedId),
+                };
+              })
+            );
+          }
+        )
+        .on(
+          'postgres_changes',
           { event: 'INSERT', schema: 'public', table: 'replies' },
-          () => {
+          (payload) => {
+            const newReply = payload.new;
+            if (newReply && newReply.message_id) {
+              setMessages((prev) =>
+                prev.map((m) => {
+                  if (m.id !== newReply.message_id) return m;
+                  const curReplies = Array.isArray(m.replies) ? m.replies : [];
+                  if (curReplies.some((r) => r.id === newReply.id)) return m;
+                  return {
+                    ...m,
+                    replies: [...curReplies, { id: newReply.id }],
+                  };
+                })
+              );
+            }
             showWebNotification(
               'නිර්නාම - නව පිළිතුරක්!',
               'පණිවිඩයකට පිළිතුරක් එක් කරන ලදී. (New reply added)'
