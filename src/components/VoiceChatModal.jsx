@@ -11,6 +11,7 @@ import {
   SkipForward,
 } from 'lucide-react';
 import {
+  supabase,
   createFreshChannel,
   isSupabaseConfigured,
   safeRemoveChannel,
@@ -785,7 +786,7 @@ export default function VoiceChatModal({ isOpen, onClose, isCallWaiting = false 
           setStatus('error');
           cleanupResources({ notifyPartner: false, stopMic: true });
         }
-      }, 20000);
+      }, 35000);
 
       channel
         .on('presence', { event: 'sync' }, () => scanPresenceForMatch())
@@ -966,6 +967,14 @@ export default function VoiceChatModal({ isOpen, onClose, isCallWaiting = false 
               lobbyTimeoutRef.current = null;
             }
 
+            if (phaseRef.current === 'searching') {
+              // Channel auto-rejoined after a transient drop: re-advertise ourselves
+              setVoiceWaitingState(true);
+              channel
+                .track({ peerId: myPeerId, state: 'searching', ts: Date.now() })
+                .catch(() => {});
+              return;
+            }
             if (phaseRef.current !== 'connecting_lobby') return;
             phaseRef.current = 'searching';
             setStatus('searching');
@@ -1005,6 +1014,19 @@ export default function VoiceChatModal({ isOpen, onClose, isCallWaiting = false 
             sendPing();
             pingIntervalRef.current = setInterval(sendPing, 2000);
           } else if (subStatus === 'CHANNEL_ERROR' || subStatus === 'TIMED_OUT') {
+            console.warn(
+              '[Voice] Join problem:',
+              subStatus,
+              'socket:',
+              supabase.realtime.connectionState(),
+              'channels:',
+              supabase.getChannels().map((c) => `${c.topic}=${c.state}`)
+            );
+            // Phoenix automatically re-joins with backoff. While we are still joining the lobby,
+            // treat this as transient and let the lobby timer decide when to give up.
+            if (phaseRef.current === 'connecting_lobby' || phaseRef.current === 'searching') {
+              return;
+            }
             if (lobbyTimeoutRef.current) {
               clearTimeout(lobbyTimeoutRef.current);
               lobbyTimeoutRef.current = null;
